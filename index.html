@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="canonical" href="https://pierrecochart.github.io/internal-link-anchor-text-auditor/">
+    <title>Internal Link Anchor Text Auditor — Find Weak Anchor Text | Pierre Cochart</title>
+    <meta name="description" content="Cross-reference a Google Search Console export with a Screaming Frog crawl to find pages linked with generic anchor text like 'click here' instead of target keywords. Free, exports a fix list.">
+    <meta property="og:title" content="Internal Link Anchor Text Auditor">
+    <meta property="og:description" content="Cross-reference GSC keywords with a Screaming Frog crawl to find weak internal link anchor text. Free and client-side.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://pierrecochart.github.io/internal-link-anchor-text-auditor/">
+    <meta property="og:image" content="https://placehold.co/1200x630/0F6E8C/FAFAF7?font=roboto&text=Anchor+Text+Auditor">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://placehold.co/1200x630/0F6E8C/FAFAF7?font=roboto&text=Anchor+Text+Auditor">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        paper: '#FAFAF7',
+                        panel: '#EFEEE7',
+                        ink: '#191D22',
+                        'ink-soft': '#565C64',
+                        line: '#DAD7CC',
+                        primary: { DEFAULT: '#0F6E8C', dark: '#0B5570', tint: '#DCEAEE' },
+                        amberbrand: { DEFAULT: '#E8A33D', tint: '#FBF1E0', dark: '#8A5A14', border: '#F0D9AE' },
+                        success: { DEFAULT: '#2F8558', tint: '#E5F1EA', border: '#BFDFCB', dark: '#1F6B42' },
+                        danger: { DEFAULT: '#D14343', tint: '#FBEDED', border: '#F0C6C6', dark: '#8C2F2F' }
+                    },
+                    fontFamily: {
+                        display: ['Space Grotesk', 'sans-serif'],
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['IBM Plex Mono', 'monospace']
+                    }
+                }
+            }
+        }
+    </script>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <style>
+        .table-container { max-height: 65vh; overflow-y: auto; }
+        thead th { position: sticky; top: 0; background-color: #FAFAF7; z-index: 10; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); }
+        details > summary { list-style: none; }
+        details > summary::-webkit-details-marker { display: none; }
+        /* Semantic traffic-light anchor classification — functional, kept
+           as success/danger/neutral rather than pulled into the brand palette. */
+        .anchor-pill { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 500; margin: 2px; }
+        .exact-match { background-color: #E5F1EA; border: 1px solid #BFDFCB; color: #1F6B42; }
+        .generic { background-color: #FBEDED; border: 1px solid #F0C6C6; color: #8C2F2F; }
+        .neutral { background-color: #EFEEE7; border: 1px solid #DAD7CC; color: #565C64; }
+        .health-bar { display: flex; height: 8px; width: 100%; border-radius: 4px; overflow: hidden; background-color: #EFEEE7; margin-top: 6px; }
+        .health-match { background-color: #2F8558; }
+        .health-neutral { background-color: #A39D8F; }
+        .health-generic { background-color: #D14343; }
+
+        /* --- Site header --- */
+        .site-header { background: #FAFAF7; border-bottom: 1px solid #DAD7CC; position: sticky; top: 0; z-index: 100; font-family: 'Inter', sans-serif; }
+        .site-header__ruler { height: 4px; background-image: repeating-linear-gradient(90deg, #0F6E8C 0 1px, transparent 1px 12px); opacity: 0.5; }
+        .site-header__inner { max-width: 1140px; margin: 0 auto; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; }
+        .site-header__brand { text-decoration: none; color: #191D22; line-height: 1.1; }
+        .site-header__eyebrow { display: block; font-family: 'IBM Plex Mono', monospace; font-size: 0.65rem; letter-spacing: 0.14em; color: #0F6E8C; text-transform: uppercase; margin-bottom: 2px; }
+        .site-header__wordmark { display: block; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.15rem; color: #191D22; }
+        .nav-toggle { display: none; flex-direction: column; gap: 4px; background: none; border: 1px solid #DAD7CC; border-radius: 4px; cursor: pointer; padding: 8px 10px; }
+        .nav-toggle span { width: 18px; height: 2px; background: #191D22; display: block; }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+        .site-nav__list { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
+        .site-nav__item { position: relative; }
+        .site-nav__link { background: none; border: none; font: inherit; font-family: 'Inter', sans-serif; font-weight: 500; font-size: 0.92rem; cursor: pointer; padding: 9px 12px; color: #191D22; text-decoration: none; display: inline-block; border-radius: 4px; }
+        .site-nav__link:hover, .site-nav__link:focus { color: #0F6E8C; background: #EFEEE7; }
+        .dropdown { list-style: none; margin: 0; padding: 6px; position: absolute; top: 100%; left: 0; background: #FAFAF7; border: 1px solid #DAD7CC; border-radius: 6px; box-shadow: 0 10px 28px rgba(25,29,34,0.10); min-width: 250px; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .15s ease, transform .15s ease, visibility .15s; }
+        .has-dropdown:hover .dropdown, .has-dropdown:focus-within .dropdown { opacity: 1; visibility: visible; transform: translateY(0); }
+        .dropdown li a { display: block; padding: 8px 10px; color: #191D22; text-decoration: none; border-radius: 4px; font-size: 0.88rem; border-left: 2px solid transparent; }
+        .dropdown li a:hover, .dropdown li a:focus { background: #EFEEE7; border-left-color: #0F6E8C; color: #0B5570; }
+        @media (max-width: 860px) {
+          .nav-toggle { display: flex; }
+          .site-nav { display: none; width: 100%; order: 3; }
+          .site-nav.is-open { display: block; }
+          .site-nav__list { flex-direction: column; gap: 0; }
+          .site-nav__item { width: 100%; }
+          .dropdown { position: static; opacity: 1; visibility: visible; transform: none; box-shadow: none; border: none; display: none; padding-left: 10px; }
+          .has-dropdown.is-open .dropdown { display: block; }
+          .site-header__inner { flex-wrap: wrap; }
+        }
+
+        /* --- SEO content block --- */
+        .tool-content { max-width: 780px; margin: 64px auto 0; padding: 0 20px; font-family: 'Inter', sans-serif; color: #191D22; line-height: 1.65; }
+        .tool-content h2 { font-family: 'Space Grotesk', sans-serif; font-size: 1.5rem; margin: 40px 0 14px; color: #191D22; }
+        .tool-content p { font-size: 0.98rem; color: #565C64; margin: 0 0 14px; }
+        .faq-item { position: relative; border: 1px solid #DAD7CC; border-radius: 6px; padding: 4px 16px; margin-bottom: 10px; background: #FAFAF7; }
+        .faq-item::before, .faq-item::after { content: ""; position: absolute; width: 10px; height: 10px; border-color: #0F6E8C; border-style: solid; opacity: 0.6; }
+        .faq-item::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+        .faq-item::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+        .faq-item summary { cursor: pointer; font-weight: 600; padding: 14px 0; font-size: 0.96rem; list-style: none; }
+        .faq-item summary::-webkit-details-marker { display: none; }
+        .faq-item summary::after { content: "+"; float: right; font-family: 'IBM Plex Mono', monospace; color: #0F6E8C; }
+        .faq-item[open] summary::after { content: "–"; }
+        .faq-item p { padding-bottom: 14px; margin: 0; }
+        .related-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+        .related-tools__card { position: relative; display: block; border: 1px solid #DAD7CC; border-radius: 6px; padding: 18px; text-decoration: none; background: #FAFAF7; transition: border-color .15s ease; }
+        .related-tools__card:hover { border-color: #0F6E8C; }
+        .related-tools__card::before, .related-tools__card::after { content: ""; position: absolute; width: 10px; height: 10px; border-color: #0F6E8C; border-style: solid; opacity: 0.6; }
+        .related-tools__card::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+        .related-tools__card::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+        .related-tools__eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: #0F6E8C; margin: 0 0 6px; }
+        .related-tools__name { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 0.98rem; color: #191D22; margin: 0 0 4px; }
+        .related-tools__desc { font-size: 0.85rem; color: #565C64; margin: 0; }
+        @media (max-width: 720px) { .related-tools { grid-template-columns: 1fr; } }
+
+        /* --- Buy Me a Coffee card --- */
+        .bmc-card { margin: 32px auto 0; max-width: 480px; text-align: center; border-top: 1px solid #DAD7CC; padding-top: 24px; }
+        .bmc-card__icon { font-size: 1.4rem; margin-bottom: 6px; }
+        .bmc-card__heading { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 0.98rem; color: #191D22; margin: 0 0 6px; }
+        .bmc-card__text { font-size: 12.5px; color: #565C64; margin-bottom: 14px; line-height: 1.5; }
+        .bmc-card__button { display: inline-flex; align-items: center; gap: 8px; background: #0F6E8C; color: #fff; text-decoration: none; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 0.85rem; padding: 10px 18px; border-radius: 6px; transition: background .15s ease; }
+        .bmc-card__button:hover { background: #0B5570; }
+        .bmc-card__button svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+        /* --- Site footer --- */
+        .site-footer { background: #EFEEE7; border-top: 1px solid #DAD7CC; margin-top: 60px; font-family: 'Inter', sans-serif; }
+        .site-footer__cta { border-bottom: 1px solid #DAD7CC; }
+        .site-footer__cta-inner { max-width: 1140px; margin: 0 auto; padding: 36px 20px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+        .site-footer__cta-text { font-family: 'IBM Plex Mono', monospace; font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; color: #0F6E8C; margin: 0 0 4px; }
+        .site-footer__cta-heading { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 1.2rem; color: #191D22; margin: 0; }
+        .site-footer__cta-link { font-family: 'Inter', sans-serif; font-weight: 600; font-size: 0.9rem; color: #fff; background: #0F6E8C; text-decoration: none; padding: 12px 20px; border-radius: 6px; white-space: nowrap; transition: background .15s ease; }
+        .site-footer__cta-link:hover { background: #0B5570; }
+        .site-footer__inner { max-width: 1140px; margin: 0 auto; padding: 40px 20px 20px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+        .site-footer__col h3 { font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #565C64; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid #DAD7CC; }
+        .site-footer__col ul { list-style: none; margin: 0; padding: 0; }
+        .site-footer__col li { margin-bottom: 8px; }
+        .site-footer__col a { color: #191D22; text-decoration: none; font-size: 0.9rem; }
+        .site-footer__col a:hover { color: #0F6E8C; text-decoration: underline; }
+        .site-footer__bottom { max-width: 1140px; margin: 0 auto; padding: 18px 20px 30px; border-top: 1px solid #DAD7CC; font-size: 0.82rem; color: #565C64; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+        .site-footer__bottom a { color: #565C64; }
+        .site-footer__bottom a:hover { color: #0F6E8C; }
+        @media (max-width: 860px) { .site-footer__inner { grid-template-columns: repeat(2, 1fr); } }
+    </style>
+</head>
+<body class="bg-panel text-ink font-sans p-6 md:p-10 min-h-screen">
+
+<header class="site-header -m-6 md:-m-10 mb-6 md:mb-10">
+  <div class="site-header__ruler"></div>
+  <div class="site-header__inner">
+    <a class="site-header__brand" href="https://pierrecochart.github.io/">
+      <span class="site-header__eyebrow">Free Web Toolkit</span>
+      <span class="site-header__wordmark">Pierre Cochart</span>
+    </a>
+
+    <button class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="siteNav">
+      <span></span><span></span><span></span>
+      <span class="sr-only">Menu</span>
+    </button>
+
+    <nav class="site-nav" id="siteNav">
+      <ul class="site-nav__list">
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">Image &amp; Media</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/image-cropper/">Bulk Image Cropper</a></li>
+            <li><a href="https://pierrecochart.github.io/image-background-remover/">Image Background Remover</a></li>
+            <li><a href="https://pierrecochart.github.io/color-palette-generator/">Color Palette Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/duotone-generator/">Duotone Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/image-dithering-tool/">Image Dithering Tool</a></li>
+            <li><a href="https://pierrecochart.github.io/advanced-image-cropping-tool/">Advanced Image Cropper</a></li>
+            <li><a href="https://pierrecochart.github.io/image-to-webp-converter/">Image to WebP Converter</a></li>
+            <li><a href="https://pierrecochart.github.io/quickfav-favicon-maker/">QuickFav Favicon Maker</a></li>
+            <li><a href="https://pierrecochart.github.io/svg-cleaner/">SVG Cleaner</a></li>
+            <li><a href="https://pierrecochart.github.io/code-screenshot-image-creator/">Code Screenshot Generator</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">SEO &amp; Content</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/canonical-generating-tool/">Canonical Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/useful-links-builder/">Useful Links Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/hreflang-generator-tool/">Hreflang Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/website-migration-bulk-redirect-tool/">Bulk Redirect Mapper</a></li>
+            <li><a href="https://pierrecochart.github.io/google-dork-search-operator-tool/">Google Dork Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/keyword-mixer-tool/">Keyword Mixer</a></li>
+            <li><a href="https://pierrecochart.github.io/SERP-Snippet-Viewer-Optimiser/">SERP Simulator</a></li>
+            <li><a href="https://pierrecochart.github.io/seo-bulk-header-audit-tool/">SEO Header Audit</a></li>
+            <li><a href="https://pierrecochart.github.io/faq-generator/">FAQ &amp; Schema Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/internal-link-weaver/">Internal Link Weaver</a></li>
+            <li><a href="https://pierrecochart.github.io/word-character-counter-read-time/">Word &amp; Character Counter</a></li>
+            <li><a href="https://pierrecochart.github.io/ai-blog-summarizer-button-generator/">AI Blog Summarizer</a></li>
+            <li><a href="https://pierrecochart.github.io/striking-distance-keyword-analyzer/">Striking Distance Analyzer</a></li>
+            <li><a href="https://pierrecochart.github.io/internal-link-anchor-text-auditor/">Anchor Text Auditor</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">PPC &amp; Analytics</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/google-adwords-campaign-architect-tool/">AdWords Architect</a></li>
+            <li><a href="https://pierrecochart.github.io/roas-modeller/">ROAS Modeller</a></li>
+            <li><a href="https://pierrecochart.github.io/statistical-significance-calculator/">Significance Calculator</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">Development</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/document-html-link-remover/">Link Remover Tool</a></li>
+            <li><a href="https://pierrecochart.github.io/word-doc-content-sanitizer/">Word Content Sanitizer</a></li>
+            <li><a href="https://pierrecochart.github.io/github-website-builder/">GitHub Website Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/html-editor/">HTML Editor</a></li>
+            <li><a href="https://pierrecochart.github.io/app-store-event-previewer/">App Store Event Previewer</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item">
+          <a class="site-nav__link" href="https://searchfoundry.co.uk" target="_blank" rel="noopener">SEO/PPC Help ↗</a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+    <div class="max-w-7xl mx-auto space-y-6">
+
+        <div class="bg-paper p-6 rounded-xl shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border border-line">
+            <div>
+                <h1 class="text-2xl font-bold text-ink font-display">Anchor Text Auditor</h1>
+                <p class="text-sm text-ink-soft mt-1">Cross-reference GSC keywords with internal crawl data to find link equity gaps.</p>
+            </div>
+        </div>
+        <details class="bg-paper rounded-xl shadow-sm border border-line group">
+            <summary class="p-6 font-bold text-ink cursor-pointer flex justify-between items-center">
+                <span class="flex items-center gap-2">
+                    <svg class="w-5 h-5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    How to get your export data
+                </span>
+                <span class="transition duration-300 group-open:-rotate-180">
+                    <svg class="w-5 h-5 text-ink-soft" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                </span>
+            </summary>
+            <div class="px-6 pb-6 border-t border-panel pt-4 grid grid-cols-1 md:grid-cols-2 gap-8">
+
+                <div>
+                    <div class="flex items-center gap-2 mb-3">
+                        <span class="bg-primary-tint text-primary-dark text-xs font-bold px-2 py-1 rounded">Step 1</span>
+                        <h3 class="font-bold text-ink">The Keyword Data (GSC)</h3>
+                    </div>
+                    <p class="text-xs text-ink-soft mb-2">We need to know what keywords your pages *should* be ranking for.</p>
+                    <ol class="list-decimal pl-4 space-y-2 text-sm text-ink-soft">
+                        <li>Install the free <strong>Search Analytics for Sheets</strong> extension in Google Sheets.</li>
+                        <li>Select your website and desired date range (e.g., Last 90 Days).</li>
+                        <li>Under "Group By", select exactly two options: <strong>Query</strong> and <strong>Page</strong>.</li>
+                        <li>Click "Request Data", download as a CSV, and upload it to the blue box below.</li>
+                    </ol>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2 mb-3">
+                        <span class="bg-amberbrand-tint text-amberbrand-dark text-xs font-bold px-2 py-1 rounded">Step 2</span>
+                        <h3 class="font-bold text-ink">The Link Data (Screaming Frog)</h3>
+                    </div>
+                    <p class="text-xs text-ink-soft mb-2">We need to know how your internal pages are currently linking to each other.</p>
+                    <ol class="list-decimal pl-4 space-y-2 text-sm text-ink-soft">
+                        <li>Run a standard crawl of your website using <strong>Screaming Frog SEO Spider</strong>.</li>
+                        <li>In the top menu, go to <strong>Bulk Export</strong> -> <strong>Links</strong> -> <strong>All Inlinks</strong>.</li>
+                        <li>Save the CSV file and upload it to the amber box below.</li>
+                        <li><em>Note: The tool automatically looks for columns named "From/Source", "To/Destination", and "Anchor Text".</em></li>
+                    </ol>
+                </div>
+            </div>
+        </details>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="bg-paper p-6 rounded-xl shadow-sm border border-primary-tint bg-primary-tint/20">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="font-bold text-primary-dark">1. Upload GSC Data</h3>
+                    <span id="gscStatus" class="text-xs font-bold px-2 py-1 bg-panel text-ink-soft rounded">Pending</span>
+                </div>
+                <label for="gscInput" class="cursor-pointer bg-primary hover:bg-primary-dark text-white px-4 py-2 text-sm rounded-lg font-medium transition-colors block text-center">
+                    Select GSC CSV
+                </label>
+                <input type="file" id="gscInput" accept=".csv" class="hidden">
+            </div>
+            <div class="bg-paper p-6 rounded-xl shadow-sm border border-amberbrand-border bg-amberbrand-tint/40">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="font-bold text-amberbrand-dark">2. Upload Crawl Data</h3>
+                    <span id="crawlStatus" class="text-xs font-bold px-2 py-1 bg-panel text-ink-soft rounded">Pending</span>
+                </div>
+                <label for="crawlInput" class="cursor-pointer bg-amberbrand hover:opacity-90 text-white px-4 py-2 text-sm rounded-lg font-medium transition-colors block text-center">
+                    Select Crawl CSV
+                </label>
+                <input type="file" id="crawlInput" accept=".csv" class="hidden">
+            </div>
+        </div>
+
+        <div class="bg-paper p-6 rounded-xl shadow-sm border border-line flex flex-col md:flex-row gap-6">
+             <div class="flex-1">
+                <label class="block text-sm font-semibold text-ink mb-2">Target URL Filter</label>
+                <input type="text" id="urlFilter" placeholder="e.g. /blog/..." class="w-full border border-line rounded-md p-2 text-sm focus:ring-2 focus:ring-primary outline-none">
+            </div>
+             <div class="flex-1">
+                <label class="block text-sm font-semibold text-ink mb-2">Min Internal Links</label>
+                <input type="number" id="minLinks" value="2" class="w-full border border-line rounded-md p-2 text-sm focus:ring-2 focus:ring-primary outline-none">
+            </div>
+            <div class="flex-1 flex items-end">
+                <button onclick="processAndJoinData()" id="analyzeBtn" class="w-full bg-ink text-white px-4 py-2 rounded-md text-sm font-medium opacity-50 cursor-not-allowed" disabled>
+                    Run Analysis
+                </button>
+            </div>
+        </div>
+        <div class="bg-paper rounded-xl shadow-sm border border-line overflow-hidden">
+            <div class="p-4 border-b border-line flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-panel">
+                <div class="text-sm font-medium text-ink-soft">
+                    Showing <span id="totalURLs" class="font-bold text-ink">0</span> Pages
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="exportSummaryCSV()" class="bg-panel hover:bg-line text-ink px-4 py-2 rounded-md text-sm font-medium transition-colors border border-line">
+                        Export Summary View
+                    </button>
+                    <button onclick="exportActionList()" class="bg-success hover:bg-success-dark text-white px-4 py-2 rounded-md text-sm font-medium transition-colors" title="Exports a list of ONLY the generic links with exact source URLs to fix.">
+                        Export Action Fix List
+                    </button>
+                </div>
+            </div>
+
+            <div class="table-container">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider w-1/4 font-mono">Target Page</th>
+                            <th class="p-3 text-xs font-bold text-primary uppercase tracking-wider w-1/5 bg-primary-tint/40 font-mono">Top Target Keyword</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-center w-24 font-mono">Inlinks</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider font-mono">Anchor Text Breakdown</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody" class="divide-y divide-panel">
+                        <tr>
+                            <td colspan="4" class="p-10 text-center text-ink-soft">Upload both CSV files and click Run Analysis.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="bmc-card">
+            <div class="bmc-card__icon">☕</div>
+            <p class="bmc-card__heading">This tool is free to use</p>
+            <p class="bmc-card__text">If it saved you some time, consider buying me a coffee to support future updates.</p>
+            <a class="bmc-card__button" href="https://www.buymeacoffee.com/PierreCochart" target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 10h14a2 2 0 0 1 2 2v1a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M20 12h1a2 2 0 0 1 2 2 3 3 0 0 1-3 3h-1" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 3c-.5 1-.5 1.8 0 2.5M12 3c-.5 1-.5 1.8 0 2.5M16 3c-.5 1-.5 1.8 0 2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                Buy me a coffee
+            </a>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- SEO CONTENT BLOCK -->
+        <!-- ============================================================ -->
+        <section class="tool-content" style="margin-left:0; margin-right:0; padding:0;">
+
+          <h2>What does the Anchor Text Auditor do?</h2>
+          <p>This tool joins two exports — a Google Search Console query/page report and a Screaming Frog "All Inlinks" crawl export — to check whether your internal links are actually using the keyword each page is trying to rank for. It's common for a page targeting "enterprise password manager" to be internally linked from dozens of other pages using anchor text like "click here" or "learn more" instead, which wastes a genuinely useful ranking signal.</p>
+          <p>Each target page gets a health bar showing the split between keyword-matched, neutral, and generic anchor text, plus a full breakdown of every anchor text variant pointing at it and how often. Export a "Summary View" for a page-level audit, or an "Action Fix List" containing only the specific source URL → generic anchor → suggested replacement rows you actually need to go and edit.</p>
+
+          <h2>Frequently asked questions</h2>
+
+          <div class="faq-item">
+            <details>
+              <summary>Is the Anchor Text Auditor free to use?</summary>
+              <p>Yes, completely free with no account or usage limit.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>Why does it need both GSC and Screaming Frog data?</summary>
+              <p>GSC tells you which keyword a page is actually trying to rank for (or already gets impressions for). Screaming Frog's inlinks export tells you how your site currently links to that page internally. Neither dataset alone answers "is this page's internal anchor text aligned with its target keyword" — you need both joined on URL to see that.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What columns does it expect from the Screaming Frog export?</summary>
+              <p>From Bulk Export → Links → All Inlinks, it looks for a source column (named "From" or containing "Source"), a destination column ("To" or containing "Destination"), and an anchor text column (containing "Anchor") — the standard column names in that export, so no manual renaming should be needed.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>Is my data uploaded anywhere?</summary>
+              <p>No. Both CSVs are parsed and joined entirely in your browser using PapaParse — nothing is sent to a server.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What counts as a "generic" anchor?</summary>
+              <p>A short built-in list of common low-value anchor phrases — things like "click here," "read more," "learn more," "here," and similar — that carry no keyword relevance regardless of what page they point to. Anything else that isn't a close match to the page's target keyword is classed as neutral rather than generic, since it may still be a legitimate, if imperfect, description.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What's the difference between the two export buttons?</summary>
+              <p>"Export Summary View" gives you one row per target page with its stats and top anchor variants — good for a page-level overview or reporting. "Export Action Fix List" gives you one row per individual generic link that needs editing, with the exact source page it's on and the anchor text it should probably become — the list to actually hand to whoever is doing the edits.</p>
+            </details>
+          </div>
+
+          <h2>Related tools</h2>
+          <div class="related-tools">
+            <a class="related-tools__card" href="https://pierrecochart.github.io/internal-link-weaver/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">Internal Link Weaver</p>
+              <p class="related-tools__desc">Add the fixed, keyword-matched internal links this audit identifies.</p>
+            </a>
+            <a class="related-tools__card" href="https://pierrecochart.github.io/striking-distance-keyword-analyzer/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">Striking Distance Analyzer</p>
+              <p class="related-tools__desc">Find the near-page-1 keywords worth prioritising for better anchors.</p>
+            </a>
+            <a class="related-tools__card" href="https://pierrecochart.github.io/seo-bulk-header-audit-tool/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">SEO Header Audit</p>
+              <p class="related-tools__desc">Check the on-page fundamentals of the pages this audit flags.</p>
+            </a>
+          </div>
+
+        </section>
+    </div>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Is the Anchor Text Auditor free to use?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, completely free with no account or usage limit." } },
+    { "@type": "Question", "name": "Why does it need both GSC and Screaming Frog data?", "acceptedAnswer": { "@type": "Answer", "text": "GSC tells you which keyword a page is trying to rank for. Screaming Frog's inlinks export tells you how your site currently links to that page internally. You need both joined on URL to see whether anchor text is aligned with target keywords." } },
+    { "@type": "Question", "name": "What columns does it expect from the Screaming Frog export?", "acceptedAnswer": { "@type": "Answer", "text": "From Bulk Export, Links, All Inlinks, it looks for a source column, a destination column, and an anchor text column using the standard names in that export." } },
+    { "@type": "Question", "name": "Is my data uploaded anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "No. Both CSVs are parsed and joined entirely in your browser using PapaParse — nothing is sent to a server." } },
+    { "@type": "Question", "name": "What counts as a generic anchor?", "acceptedAnswer": { "@type": "Answer", "text": "A short built-in list of common low-value anchor phrases such as click here, read more, and learn more, that carry no keyword relevance regardless of the target page." } },
+    { "@type": "Question", "name": "What's the difference between the two export buttons?", "acceptedAnswer": { "@type": "Answer", "text": "Summary View gives one row per target page with stats and top anchor variants. Action Fix List gives one row per individual generic link that needs editing, with its source page and a suggested replacement." } }
+  ]
+}
+</script>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Internal Link Anchor Text Auditor",
+  "url": "https://pierrecochart.github.io/internal-link-anchor-text-auditor/",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Any (runs in browser)",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "GBP" },
+  "creator": { "@type": "Person", "name": "Pierre Cochart", "url": "https://pierrecochart.github.io/" }
+}
+</script>
+
+<footer class="site-footer -mx-6 -mb-6 md:-mx-10 md:-mb-10">
+  <div class="site-footer__cta">
+    <div class="site-footer__cta-inner">
+      <div>
+        <p class="site-footer__cta-text">Need more than a free tool?</p>
+        <p class="site-footer__cta-heading">The Search Foundry runs SEO &amp; PPC strategy for growing brands.</p>
+      </div>
+      <a class="site-footer__cta-link" href="https://searchfoundry.co.uk" target="_blank" rel="noopener">Talk to the agency ↗</a>
+    </div>
+  </div>
+
+  <div class="site-footer__inner">
+    <div class="site-footer__col">
+      <h3>Image &amp; Media</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/image-cropper/">Bulk Image Cropper</a></li>
+        <li><a href="https://pierrecochart.github.io/image-background-remover/">Image Background Remover</a></li>
+        <li><a href="https://pierrecochart.github.io/color-palette-generator/">Color Palette Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/duotone-generator/">Duotone Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/image-dithering-tool/">Image Dithering Tool</a></li>
+        <li><a href="https://pierrecochart.github.io/advanced-image-cropping-tool/">Advanced Image Cropper</a></li>
+        <li><a href="https://pierrecochart.github.io/image-to-webp-converter/">Image to WebP Converter</a></li>
+        <li><a href="https://pierrecochart.github.io/quickfav-favicon-maker/">QuickFav Favicon Maker</a></li>
+        <li><a href="https://pierrecochart.github.io/svg-cleaner/">SVG Cleaner</a></li>
+        <li><a href="https://pierrecochart.github.io/code-screenshot-image-creator/">Code Screenshot Generator</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>SEO &amp; Content</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/canonical-generating-tool/">Canonical Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/useful-links-builder/">Useful Links Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/hreflang-generator-tool/">Hreflang Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/website-migration-bulk-redirect-tool/">Bulk Redirect Mapper</a></li>
+        <li><a href="https://pierrecochart.github.io/google-dork-search-operator-tool/">Google Dork Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/keyword-mixer-tool/">Keyword Mixer</a></li>
+        <li><a href="https://pierrecochart.github.io/SERP-Snippet-Viewer-Optimiser/">SERP Simulator</a></li>
+        <li><a href="https://pierrecochart.github.io/seo-bulk-header-audit-tool/">SEO Header Audit</a></li>
+        <li><a href="https://pierrecochart.github.io/faq-generator/">FAQ &amp; Schema Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/internal-link-weaver/">Internal Link Weaver</a></li>
+        <li><a href="https://pierrecochart.github.io/word-character-counter-read-time/">Word &amp; Character Counter</a></li>
+        <li><a href="https://pierrecochart.github.io/striking-distance-keyword-analyzer/">Striking Distance Analyzer</a></li>
+        <li><a href="https://pierrecochart.github.io/internal-link-anchor-text-auditor/">Anchor Text Auditor</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>PPC &amp; Analytics</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/google-adwords-campaign-architect-tool/">AdWords Architect</a></li>
+        <li><a href="https://pierrecochart.github.io/roas-modeller/">ROAS Modeller</a></li>
+        <li><a href="https://pierrecochart.github.io/statistical-significance-calculator/">Significance Calculator</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>Development</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/document-html-link-remover/">Link Remover Tool</a></li>
+        <li><a href="https://pierrecochart.github.io/word-doc-content-sanitizer/">Word Content Sanitizer</a></li>
+        <li><a href="https://pierrecochart.github.io/github-website-builder/">GitHub Website Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/html-editor/">HTML Editor</a></li>
+        <li><a href="https://pierrecochart.github.io/app-store-event-previewer/">App Store Event Previewer</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="site-footer__bottom">
+    <p>&copy; <span id="footerYear"></span> <a href="https://uk.linkedin.com/in/pierrecochart">Pierre Cochart</a>. Free, open-source, client-side tools.</p>
+    <p>Built &amp; maintained by <a href="https://searchfoundry.co.uk" target="_blank" rel="noopener">The Search Foundry</a></p>
+  </div>
+</footer>
+
+<!-- Floating BMC widget — standard on every page -->
+<script data-name="BMC-Widget" data-cfasync="false" src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js" data-id="PierreCochart" data-description="Support me on Buy me a coffee!" data-message="" data-color="#0F6E8C" data-position="Right" data-x_margin="18" data-y_margin="18"></script>
+
+    <script>
+        let gscDataRaw = [];
+        let crawlDataRaw = [];
+        let finalJoinedData = [];
+        let actionListData = [];
+
+        const gscInput = document.getElementById('gscInput');
+        const crawlInput = document.getElementById('crawlInput');
+        const analyzeBtn = document.getElementById('analyzeBtn');
+        const genericAnchors = ['click here', 'read more', 'learn more', 'here', 'website', 'link', 'more info', 'read', 'view', 'article', 'this page'];
+
+        gscInput.addEventListener('change', (e) => handleUpload(e, 'gsc'));
+        crawlInput.addEventListener('change', (e) => handleUpload(e, 'crawl'));
+
+        function handleUpload(e, type) {
+            const file = e.target.files[0];
+            if (!file) return;
+            Papa.parse(file, {
+                header: true,
+                dynamicTyping: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    if (type === 'gsc') {
+                        gscDataRaw = results.data;
+                        document.getElementById('gscStatus').textContent = "Loaded ✅";
+                        document.getElementById('gscStatus').className = "text-xs font-bold px-2 py-1 bg-success-tint text-success-dark rounded";
+                    } else {
+                        crawlDataRaw = results.data;
+                        document.getElementById('crawlStatus').textContent = "Loaded ✅";
+                        document.getElementById('crawlStatus').className = "text-xs font-bold px-2 py-1 bg-success-tint text-success-dark rounded";
+                    }
+                    checkReady();
+                }
+            });
+        }
+        function checkReady() {
+            if (gscDataRaw.length > 0 && crawlDataRaw.length > 0) {
+                analyzeBtn.disabled = false;
+                analyzeBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                analyzeBtn.classList.add('hover:bg-black', 'cursor-pointer');
+            }
+        }
+        function extractDomain(url) {
+            try {
+                let parsed = new URL(url);
+                return parsed.origin + parsed.pathname.replace(/\/$/, '');
+            } catch(e) {
+                return url.replace(/\/$/, '');
+            }
+        }
+        function processAndJoinData() {
+            if (gscDataRaw.length === 0 || crawlDataRaw.length === 0) return;
+
+            let gscMap = new Map();
+            const gscKeys = Object.keys(gscDataRaw[0]).filter(k => k != null);
+            let gscQueryCol = gscKeys.find(k => k.toLowerCase().includes('quer') || k.toLowerCase().includes('keyword'));
+            let gscPageCol = gscKeys.find(k => k.toLowerCase().includes('page') || k.toLowerCase() === 'url');
+            let gscImpCol = gscKeys.find(k => k.toLowerCase().includes('impression') || k.toLowerCase().includes('imp'));
+            if(!gscPageCol) return alert("Error: GSC CSV missing Landing Page/URL column.");
+            gscDataRaw.forEach(row => {
+                const rawUrl = String(row[gscPageCol] || '');
+                if (!rawUrl || rawUrl === 'undefined' || rawUrl === 'null') return;
+
+                const cleanUrl = extractDomain(rawUrl);
+                const query = String(row[gscQueryCol] || '');
+                const imp = parseInt(row[gscImpCol]) || 0;
+                if (!gscMap.has(cleanUrl) || gscMap.get(cleanUrl).impressions < imp) {
+                    gscMap.set(cleanUrl, { targetKeyword: query, impressions: imp });
+                }
+            });
+
+            let crawlMap = new Map();
+            actionListData = [];
+            const crawlKeys = Object.keys(crawlDataRaw[0]).filter(k => k != null);
+
+            let destCol = crawlKeys.find(k => { const l = k.toLowerCase().trim(); return l === 'to' || l.includes('destination'); });
+            let sourceCol = crawlKeys.find(k => { const l = k.toLowerCase().trim(); return l === 'from' || l.includes('source'); });
+            let anchorCol = crawlKeys.find(k => k.toLowerCase().includes('anchor'));
+
+            if(!destCol || !anchorCol || !sourceCol) return alert("Error: Crawl CSV missing Source, Destination, or Anchor Text columns.");
+            crawlDataRaw.forEach(row => {
+                const rawDest = String(row[destCol] || '');
+                const rawSource = String(row[sourceCol] || '');
+                if(!rawDest || rawDest === 'undefined') return;
+
+                const cleanDest = extractDomain(rawDest);
+                let anchorText = String(row[anchorCol] || '').toLowerCase().trim();
+                if(anchorText === '' || anchorText === 'null' || anchorText === 'undefined') anchorText = "[Image/Empty]";
+                if (!crawlMap.has(cleanDest)) {
+                    crawlMap.set(cleanDest, { totalLinks: 0, anchors: new Map(), rawLinks: [] });
+                }
+
+                let pageData = crawlMap.get(cleanDest);
+                pageData.totalLinks += 1;
+                pageData.anchors.set(anchorText, (pageData.anchors.get(anchorText) || 0) + 1);
+                pageData.rawLinks.push({ source: rawSource, text: anchorText });
+            });
+
+            finalJoinedData = [];
+            for (let [url, gscInfo] of gscMap.entries()) {
+                if (crawlMap.has(url)) {
+                    const crawlInfo = crawlMap.get(url);
+                    const tk = gscInfo.targetKeyword.toLowerCase();
+
+                    let matchCount = 0;
+                    let genericCount = 0;
+                    let neutralCount = 0;
+                    let anchorArray = Array.from(crawlInfo.anchors.entries())
+                        .map(([text, count]) => {
+                            let type = 'neutral';
+                            if (text.includes(tk) || tk.includes(text)) {
+                                type = 'match'; matchCount += count;
+                            } else if (genericAnchors.includes(text)) {
+                                type = 'generic'; genericCount += count;
+                            } else {
+                                neutralCount += count;
+                            }
+                            return { text, count, type };
+                        })
+                        .sort((a, b) => b.count - a.count);
+
+                    crawlInfo.rawLinks.forEach(link => {
+                        if (genericAnchors.includes(link.text)) {
+                            actionListData.push({
+                                'Source URL (Edit this page)': link.source,
+                                'Target URL (Points here)': url,
+                                'Current Generic Anchor': link.text,
+                                'Suggested Keyword to Use': gscInfo.targetKeyword
+                            });
+                        }
+                    });
+                    finalJoinedData.push({
+                        url: url,
+                        targetKeyword: gscInfo.targetKeyword,
+                        gscImpressions: gscInfo.impressions,
+                        totalInlinks: crawlInfo.totalLinks,
+                        anchorBreakdown: anchorArray,
+                        stats: { match: matchCount, generic: genericCount, neutral: neutralCount }
+                    });
+                }
+            }
+            renderTable();
+        }
+        function renderTable() {
+            if (finalJoinedData.length === 0) {
+                document.getElementById('tableBody').innerHTML = '<tr><td colspan="4" class="p-10 text-center text-ink-soft">No matching URLs found.</td></tr>';
+                return;
+            }
+            const urlFilter = document.getElementById('urlFilter').value.toLowerCase();
+            const minLinks = parseInt(document.getElementById('minLinks').value) || 0;
+            let displayData = finalJoinedData.filter(d =>
+                d.totalInlinks >= minLinks &&
+                d.url.toLowerCase().includes(urlFilter)
+            );
+
+            displayData.sort((a, b) => b.totalInlinks - a.totalInlinks);
+            document.getElementById('totalURLs').innerText = displayData.length.toLocaleString();
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = '';
+            if(displayData.length === 0) return tbody.innerHTML = '<tr><td colspan="4" class="p-10 text-center text-ink-soft">No pages match filters.</td></tr>';
+            const fragment = document.createDocumentFragment();
+            const renderSlice = displayData.slice(0, 500);
+            renderSlice.forEach(d => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-panel border-b border-panel";
+
+                let anchorHTML = '';
+                d.anchorBreakdown.forEach(anchor => {
+                    let pillClass = 'neutral';
+                    if (anchor.type === 'match') pillClass = 'exact-match';
+                    if (anchor.type === 'generic') pillClass = 'generic';
+                    anchorHTML += `<span class="anchor-pill ${pillClass}" title="Used ${anchor.count} times">${anchor.text} (${anchor.count})</span>`;
+                });
+                const matchPct = (d.stats.match / d.totalInlinks) * 100;
+                const genericPct = (d.stats.generic / d.totalInlinks) * 100;
+                const neutralPct = (d.stats.neutral / d.totalInlinks) * 100;
+                tr.innerHTML = `
+                    <td class="p-3 text-sm text-primary truncate max-w-[250px]"><a href="${d.url}" target="_blank" class="hover:underline">${d.url}</a></td>
+                    <td class="p-3 text-sm font-bold text-ink bg-primary-tint/20">
+                        ${d.targetKeyword}
+                        <div class="health-bar" title="Match: ${Math.round(matchPct)}% | Generic: ${Math.round(genericPct)}% | Neutral: ${Math.round(neutralPct)}%">
+                            <div class="health-match" style="width: ${matchPct}%"></div>
+                            <div class="health-neutral" style="width: ${neutralPct}%"></div>
+                            <div class="health-generic" style="width: ${genericPct}%"></div>
+                        </div>
+                    </td>
+                    <td class="p-3 text-sm text-ink-soft text-center font-bold">${d.totalInlinks}</td>
+                    <td class="p-3 text-sm leading-tight">${anchorHTML}</td>
+                `;
+                fragment.appendChild(tr);
+            });
+
+            tbody.appendChild(fragment);
+        }
+        function triggerDownload(csvFormat, filename) {
+            const csvString = Papa.unparse(csvFormat);
+            const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = filename;
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+        function exportSummaryCSV() {
+            if (finalJoinedData.length === 0) return alert("No data to export!");
+            const urlFilter = document.getElementById('urlFilter').value.toLowerCase();
+            const minLinks = parseInt(document.getElementById('minLinks').value) || 0;
+            let exportData = finalJoinedData.filter(d => d.totalInlinks >= minLinks && d.url.toLowerCase().includes(urlFilter));
+
+            const csvFormat = exportData.map(d => ({
+                'Target URL': d.url,
+                'Primary GSC Keyword': d.targetKeyword,
+                'Total Internal Links': d.totalInlinks,
+                'Optimized Links (Match)': d.stats.match,
+                'Generic Links (Bad)': d.stats.generic,
+                'Top 5 Anchor Texts': d.anchorBreakdown.slice(0, 5).map(a => `${a.text} (${a.count})`).join(" | ")
+            }));
+            triggerDownload(csvFormat, "anchor_summary_audit.csv");
+        }
+        function exportActionList() {
+            if (actionListData.length === 0) return alert("Great news! We didn't find any generic anchor text links to fix based on your upload.");
+            triggerDownload(actionListData, "anchor_fix_action_list.csv");
+        }
+        document.getElementById('urlFilter').addEventListener('input', renderTable);
+        document.getElementById('minLinks').addEventListener('input', renderTable);
+
+        document.addEventListener('DOMContentLoaded', function () {
+            var footerYearEl = document.getElementById('footerYear');
+            if (footerYearEl) footerYearEl.textContent = new Date().getFullYear();
+
+            var toggle = document.getElementById('navToggle');
+            var nav = document.getElementById('siteNav');
+            if (toggle && nav) {
+                toggle.addEventListener('click', function () {
+                    var isOpen = nav.classList.toggle('is-open');
+                    toggle.setAttribute('aria-expanded', isOpen);
+                });
+            }
+            document.querySelectorAll('.has-dropdown > .site-nav__link').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    if (window.innerWidth > 860) return;
+                    var parent = btn.closest('.has-dropdown');
+                    var isOpen = parent.classList.toggle('is-open');
+                    btn.setAttribute('aria-expanded', isOpen);
+                });
+            });
+        });
+    </script>
+</body>
+</html>
